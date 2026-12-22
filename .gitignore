@@ -1,0 +1,37 @@
+# Gradle & Kotlin
+.gradle/
+.kotlin/
+build/
+**/build/
+*.iml
+
+# Android & Native
+local.properties
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+*.hprof
+
+# IDE & OS
+.idea/
+.DS_Store
+Thumbs.db
+
+# Logs & Crash Dumps
+*.log
+hs_err_pid*.log
+replay_pid*.log
+
+# Databases & Mirror Cache
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sparse
+*.mask
+__pycache__/
