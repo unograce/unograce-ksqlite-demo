@@ -1,0 +1,33 @@
+asset,mode,codec,dictionary,encryption,plain_bytes,packed_bytes,saved_pct,outer_page_size,outer_pages,dict_bytes,prep_ms,stats_local_ms,stats_decomp,stats_remote_ms,stats_http_requests,stats_http_ranges,largest_table,largest_table_rows,scan_local_ms,scan_decomp,scan_remote_ms,scan_http_requests,scan_http_ranges,total_rows,status
+Northwind,Plain,-,No,None,315392,315392,0.00,4096,0,0,1,18,0,33,5,5,Order Details,2155,4,0,14,3,3,3310,OK
+Northwind,Compression Only,Deflate,No,None,315392,229376,27.27,4096,77,0,1,25,55,30,3,3,Order Details,2155,11,19,24,3,3,3310,OK
+Northwind,Compression Only,Deflate,Yes,None,315392,229376,27.27,4096,77,32768,2,31,55,21,3,3,Order Details,2155,12,19,15,3,3,3310,OK
+Northwind,Compression Only,LZ4,No,None,315392,262144,16.88,4096,77,0,1,27,55,95,3,3,Order Details,2155,18,19,21,3,3,3310,OK
+Northwind,Compression Only,XZ,No,None,315392,212992,32.47,4096,77,0,1,41,55,34,3,3,Order Details,2155,16,19,22,3,3,3310,OK
+Northwind,Compression Only,XZ,Yes,None,315392,245760,22.08,4096,77,32768,1,32,55,29,3,3,Order Details,2155,15,19,19,3,3,3310,OK
+Northwind,Compression Only,Zstd,No,None,315392,212992,32.47,4096,77,0,2,27,55,20,3,3,Order Details,2155,11,19,13,3,3,3310,OK
+Northwind,Compression Only,Zstd,Yes,None,315392,196608,37.66,4096,77,32768,2,26,55,16,2,2,Order Details,2155,11,19,13,2,2,3310,OK
+Northwind,Encryption Only (C),-,No,ChaCha20 (C),315392,315392,0.00,4096,0,0,2,42,0,59,5,5,Order Details,2155,36,0,47,3,3,3310,OK
+Northwind,Encryption Only (C),-,No,AES-256 CBC (C),315392,315392,0.00,4096,0,0,1,11,0,36,5,5,Order Details,2155,7,0,16,3,3,3310,OK
+Northwind,Encryption Only (C),-,No,AES-128 CBC (C),315392,315392,0.00,4096,0,0,1,9,0,26,5,5,Order Details,2155,5,0,15,3,3,3310,OK
+Northwind,Encryption Only (C),-,No,SQLCipher (C),315392,323584,-2.60,4096,0,0,1,155,0,179,4,4,Order Details,2155,148,0,156,3,3,3310,OK
+Northwind,Encryption Only (C),-,No,Ascon-128 (C),315392,315392,0.00,4096,0,0,1,35,0,49,5,5,Order Details,2155,27,0,38,3,3,3310,OK
+Northwind,Encryption Only (C),-,No,AEGIS (C),315392,323584,-2.60,4096,0,0,2,42,0,55,4,4,Order Details,2155,35,0,45,3,3,3310,OK
+Northwind,Compressed + Encrypted (C),Zstd,Yes,ChaCha20 (C),315392,196608,37.66,4096,77,32768,1,66,55,62,2,2,Order Details,2155,51,19,67,2,2,3310,OK
+Northwind,Compressed + Encrypted (C),Zstd,Yes,AES-256 CBC (C),315392,196608,37.66,4096,77,32768,2,31,55,21,2,2,Order Details,2155,14,19,15,2,2,3310,OK
+Northwind,Compressed + Encrypted (C),Zstd,Yes,AES-128 CBC (C),315392,196608,37.66,4096,77,32768,1,29,55,18,2,2,Order Details,2155,18,19,13,2,2,3310,OK
+Northwind,Compressed + Encrypted (C),Zstd,Yes,SQLCipher (C),315392,196608,37.66,4096,77,32768,2,177,55,164,2,2,Order Details,2155,155,19,156,2,2,3310,OK
+Northwind,Compressed + Encrypted (C),Zstd,Yes,Ascon-128 (C),315392,196608,37.66,4096,77,32768,2,56,55,46,2,2,Order Details,2155,37,19,36,2,2,3310,OK
+Northwind,Compressed + Encrypted (C),Zstd,Yes,AEGIS (C),315392,196608,37.66,4096,77,32768,1,59,55,52,2,2,Order Details,2155,43,19,43,2,2,3310,OK
+Northwind,Compressed + KMP Payload,Zstd,Yes,AES-256 GCM (KMP Payload),315392,196608,37.66,4096,77,32768,1,28,55,20,2,2,Order Details,2155,13,19,12,2,2,3310,OK
+Northwind,Compressed + KMP Payload,Zstd,Yes,AES-128 GCM (KMP Payload),315392,196608,37.66,4096,77,32768,2,29,55,19,2,2,Order Details,2155,14,19,13,2,2,3310,OK
+Northwind,Compressed + KMP Payload,Zstd,Yes,AES-256 CBC (KMP Payload),315392,196608,37.66,4096,77,32768,1,28,55,18,2,2,Order Details,2155,13,19,12,2,2,3310,OK
+Northwind,Compressed + KMP Payload,Zstd,Yes,AES-128 CBC (KMP Payload),315392,196608,37.66,4096,77,32768,1,32,55,21,2,2,Order Details,2155,13,19,27,2,2,3310,OK
+Northwind,Compressed + KMP Payload,Zstd,Yes,AES-256 CTR (KMP Payload),315392,196608,37.66,4096,77,32768,1,30,55,18,2,2,Order Details,2155,12,19,14,2,2,3310,OK
+Northwind,Compressed + KMP Payload,Zstd,Yes,ChaCha20-Poly1305 (KMP Payload),315392,196608,37.66,4096,77,32768,2,32,55,21,2,2,Order Details,2155,14,19,14,2,2,3310,OK
+Northwind,Compressed + KMP Outer VFS,Zstd,Yes,AES-256 GCM (KMP Outer VFS),315392,196968,37.55,4096,77,32768,1,9,55,23,3,3,Order Details,2155,9,19,19,3,3,3310,OK
+Northwind,Compressed + KMP Outer VFS,Zstd,Yes,AES-128 GCM (KMP Outer VFS),315392,196968,37.55,4096,77,32768,2,10,55,23,3,3,Order Details,2155,7,19,19,3,3,3310,OK
+Northwind,Compressed + KMP Outer VFS,Zstd,Yes,AES-256 CBC (KMP Outer VFS),315392,197016,37.53,4096,77,32768,1,6,55,21,3,3,Order Details,2155,5,19,14,3,3,3310,OK
+Northwind,Compressed + KMP Outer VFS,Zstd,Yes,AES-128 CBC (KMP Outer VFS),315392,197016,37.53,4096,77,32768,1,11,55,20,3,3,Order Details,2155,5,19,14,3,3,3310,OK
+Northwind,Compressed + KMP Outer VFS,Zstd,Yes,AES-256 CTR (KMP Outer VFS),315392,196824,37.59,4096,77,32768,2,8,55,20,3,3,Order Details,2155,6,19,16,3,3,3310,OK
+Northwind,Compressed + KMP Outer VFS,Zstd,Yes,ChaCha20-Poly1305 (KMP Outer VFS),315392,196968,37.55,4096,77,32768,3,19,55,42,3,3,Order Details,2155,10,19,42,3,3,3310,OK

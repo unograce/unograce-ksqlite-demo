@@ -1,0 +1,33 @@
+asset,mode,codec,dictionary,encryption,plain_bytes,packed_bytes,saved_pct,outer_page_size,outer_pages,dict_bytes,prep_ms,stats_local_ms,stats_decomp,stats_remote_ms,stats_http_requests,stats_http_ranges,largest_table,largest_table_rows,scan_local_ms,scan_decomp,scan_remote_ms,scan_http_requests,scan_http_ranges,total_rows,status
+Chinook,Plain,-,No,None,229376,229376,0.00,4096,0,0,1,440,0,413,3,3,PlaylistTrack,1489,11,0,21,2,2,2453,OK
+Chinook,Compression Only,Deflate,No,None,229376,196608,14.29,4096,56,0,7,72,20,73,2,2,PlaylistTrack,1489,11,8,21,2,2,2453,OK
+Chinook,Compression Only,Deflate,Yes,None,229376,212992,7.14,4096,56,32768,3,26,20,31,2,2,PlaylistTrack,1489,9,8,16,2,2,2453,OK
+Chinook,Compression Only,LZ4,No,None,229376,229376,0.00,4096,56,0,2,83,20,31,3,3,PlaylistTrack,1489,8,8,15,2,2,2453,OK
+Chinook,Compression Only,XZ,No,None,229376,180224,21.43,4096,56,0,2,34,20,32,2,2,PlaylistTrack,1489,11,8,17,2,2,2453,OK
+Chinook,Compression Only,XZ,Yes,None,229376,212992,7.14,4096,56,32768,1,22,20,24,2,2,PlaylistTrack,1489,10,8,17,2,2,2453,OK
+Chinook,Compression Only,Zstd,No,None,229376,196608,14.29,4096,56,0,1,137,20,20,2,2,PlaylistTrack,1489,9,8,13,2,2,2453,OK
+Chinook,Compression Only,Zstd,Yes,None,229376,196608,14.29,4096,56,32768,2,26,20,25,2,2,PlaylistTrack,1489,11,8,15,2,2,2453,OK
+Chinook,Encryption Only (C),-,No,ChaCha20 (C),229376,229376,0.00,4096,0,0,1,58,0,68,3,3,PlaylistTrack,1489,38,0,46,2,2,2453,OK
+Chinook,Encryption Only (C),-,No,AES-256 CBC (C),229376,229376,0.00,4096,0,0,3,10,0,41,3,3,PlaylistTrack,1489,5,0,15,2,2,2453,OK
+Chinook,Encryption Only (C),-,No,AES-128 CBC (C),229376,229376,0.00,4096,0,0,1,10,0,44,3,3,PlaylistTrack,1489,4,0,12,2,2,2453,OK
+Chinook,Encryption Only (C),-,No,SQLCipher (C),229376,229376,0.00,4096,0,0,3,152,0,180,3,3,PlaylistTrack,1489,149,0,156,2,2,2453,OK
+Chinook,Encryption Only (C),-,No,Ascon-128 (C),229376,229376,0.00,4096,0,0,1,33,0,65,3,3,PlaylistTrack,1489,26,0,35,2,2,2453,OK
+Chinook,Encryption Only (C),-,No,AEGIS (C),229376,229376,0.00,4096,0,0,1,41,0,79,3,3,PlaylistTrack,1489,36,0,45,2,2,2453,OK
+Chinook,Compressed + Encrypted (C),Zstd,Yes,ChaCha20 (C),229376,196608,14.29,4096,56,32768,2,56,20,59,2,2,PlaylistTrack,1489,45,8,47,2,2,2453,OK
+Chinook,Compressed + Encrypted (C),Zstd,Yes,AES-256 CBC (C),229376,196608,14.29,4096,56,32768,1,20,20,24,2,2,PlaylistTrack,1489,8,8,14,2,2,2453,OK
+Chinook,Compressed + Encrypted (C),Zstd,Yes,AES-128 CBC (C),229376,196608,14.29,4096,56,32768,1,18,20,20,2,2,PlaylistTrack,1489,8,8,14,2,2,2453,OK
+Chinook,Compressed + Encrypted (C),Zstd,Yes,SQLCipher (C),229376,196608,14.29,4096,56,32768,2,164,20,166,2,2,PlaylistTrack,1489,150,8,160,2,2,2453,OK
+Chinook,Compressed + Encrypted (C),Zstd,Yes,Ascon-128 (C),229376,196608,14.29,4096,56,32768,1,42,20,45,2,2,PlaylistTrack,1489,31,8,36,2,2,2453,OK
+Chinook,Compressed + Encrypted (C),Zstd,Yes,AEGIS (C),229376,196608,14.29,4096,56,32768,1,53,20,62,2,2,PlaylistTrack,1489,48,8,82,2,2,2453,OK
+Chinook,Compressed + KMP Payload,Zstd,Yes,AES-256 GCM (KMP Payload),229376,196608,14.29,4096,56,32768,1,46,20,24,2,2,PlaylistTrack,1489,13,8,18,2,2,2453,OK
+Chinook,Compressed + KMP Payload,Zstd,Yes,AES-128 GCM (KMP Payload),229376,196608,14.29,4096,56,32768,1,22,20,20,2,2,PlaylistTrack,1489,9,8,11,2,2,2453,OK
+Chinook,Compressed + KMP Payload,Zstd,Yes,AES-256 CBC (KMP Payload),229376,196608,14.29,4096,56,32768,2,20,20,19,2,2,PlaylistTrack,1489,10,8,13,2,2,2453,OK
+Chinook,Compressed + KMP Payload,Zstd,Yes,AES-128 CBC (KMP Payload),229376,196608,14.29,4096,56,32768,2,21,20,20,2,2,PlaylistTrack,1489,11,8,17,2,2,2453,OK
+Chinook,Compressed + KMP Payload,Zstd,Yes,AES-256 CTR (KMP Payload),229376,196608,14.29,4096,56,32768,3,17,20,18,2,2,PlaylistTrack,1489,9,8,12,2,2,2453,OK
+Chinook,Compressed + KMP Payload,Zstd,Yes,ChaCha20-Poly1305 (KMP Payload),229376,196608,14.29,4096,56,32768,2,25,20,23,2,2,PlaylistTrack,1489,8,8,15,2,2,2453,OK
+Chinook,Compressed + KMP Outer VFS,Zstd,Yes,AES-256 GCM (KMP Outer VFS),229376,196968,14.13,4096,56,32768,3,15,20,36,2,2,PlaylistTrack,1489,8,8,20,2,2,2453,OK
+Chinook,Compressed + KMP Outer VFS,Zstd,Yes,AES-128 GCM (KMP Outer VFS),229376,196968,14.13,4096,56,32768,2,12,20,26,2,2,PlaylistTrack,1489,7,8,16,2,2,2453,OK
+Chinook,Compressed + KMP Outer VFS,Zstd,Yes,AES-256 CBC (KMP Outer VFS),229376,197016,14.11,4096,56,32768,1,10,20,22,2,2,PlaylistTrack,1489,4,8,13,2,2,2453,OK
+Chinook,Compressed + KMP Outer VFS,Zstd,Yes,AES-128 CBC (KMP Outer VFS),229376,197016,14.11,4096,56,32768,1,8,20,18,2,2,PlaylistTrack,1489,5,8,16,2,2,2453,OK
+Chinook,Compressed + KMP Outer VFS,Zstd,Yes,AES-256 CTR (KMP Outer VFS),229376,196824,14.19,4096,56,32768,2,10,20,23,2,2,PlaylistTrack,1489,5,8,13,2,2,2453,OK
+Chinook,Compressed + KMP Outer VFS,Zstd,Yes,ChaCha20-Poly1305 (KMP Outer VFS),229376,196968,14.13,4096,56,32768,1,15,20,25,2,2,PlaylistTrack,1489,5,8,13,2,2,2453,OK

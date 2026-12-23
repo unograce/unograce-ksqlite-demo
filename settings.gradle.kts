@@ -26,7 +26,8 @@ dependencyResolutionManagement {
 includeBuild("../ksqlite")
 
 rootProject.name = "ksqlite-demo"
+include(":shared")
 include(":app")
+include(":desktopApp")
 include(":packer")
 include(":benchmark")
- 

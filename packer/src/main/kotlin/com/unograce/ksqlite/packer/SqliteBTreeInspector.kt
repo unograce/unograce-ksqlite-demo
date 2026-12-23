@@ -1,17 +1,10 @@
 package com.unograce.ksqlite.packer
 
 /**
- * Pure-Kotlin SQLite B-tree inspector used at pack time to map:
- * 1. `(book_id, node_id) -> inner_page_no` from an unencrypted `spine_default.db`
- * 2. `page_no -> (outer_offset, outer_length)` from a `VACUUM`ed outer DB
+ * Pure-Kotlin SQLite B-tree inspector used to map `page_no -> (outer_offset, outer_length)`
+ * from a `VACUUM`ed outer DB.
  */
 object SqliteBTreeInspector {
-
-    data class NodePageEntry(
-        val bookId: Long,
-        val nodeId: String,
-        val innerPageNo: Int
-    )
 
     data class OuterPageLocation(
         val outerOffset: Long,
@@ -21,44 +14,6 @@ object SqliteBTreeInspector {
     fun readPageSize(dbBytes: ByteArray): Int {
         val raw = ((dbBytes[16].toInt() and 0xFF) shl 8) or (dbBytes[17].toInt() and 0xFF)
         return if (raw == 1) 65536 else raw
-    }
-
-    fun inspectSpineNodesPages(dbBytes: ByteArray, rootPage: Int): List<NodePageEntry> {
-        val pageSize = readPageSize(dbBytes)
-        val out = ArrayList<NodePageEntry>()
-
-        fun walk(pageNo: Int) {
-            val pageStart = (pageNo - 1) * pageSize
-            val hdr = if (pageNo == 1) pageStart + 100 else pageStart
-            val type = dbBytes[hdr].toInt() and 0xFF
-            val cellCount = readU16(dbBytes, hdr + 3)
-
-            when (type) {
-                0x02 -> {
-                    val ptrArray = hdr + 12
-                    for (i in 0 until cellCount) {
-                        val cell = pageStart + readU16(dbBytes, ptrArray + i * 2)
-                        val leftChild = readI32(dbBytes, cell)
-                        walk(leftChild)
-                    }
-                    val rightChild = readI32(dbBytes, hdr + 8)
-                    walk(rightChild)
-                }
-                0x0a -> {
-                    val ptrArray = hdr + 8
-                    for (i in 0 until cellCount) {
-                        val cell = pageStart + readU16(dbBytes, ptrArray + i * 2)
-                        val (_, payloadStart) = readVarint(dbBytes, cell)
-                        val (bookId, nodeId) = decodeFirstTwoRecordCols(dbBytes, payloadStart)
-                        out.add(NodePageEntry(bookId, nodeId, pageNo))
-                    }
-                }
-                else -> error("Unexpected B-tree page type 0x${type.toString(16)} on page $pageNo for WITHOUT ROWID table")
-            }
-        }
-
-        walk(rootPage)
-        return out
     }
 
     fun inspectPagesTableLocations(dbBytes: ByteArray, rootPage: Int): Map<Long, OuterPageLocation> {

@@ -1,376 +1,467 @@
 package com.unograce.ksqlite.benchmark
 
-import com.unograce.ksqlite.LocalRangeHttpServer
+import com.unograce.ksqlite.ChinookRepository
+import com.unograce.ksqlite.DbAssetScanner
+import com.unograce.ksqlite.DbCodecKind
+import com.unograce.ksqlite.DbPrepMode
+import com.unograce.ksqlite.DbSelection
+import com.unograce.ksqlite.DbSource
+import com.unograce.ksqlite.DesktopDbEnvironment
+import com.unograce.ksqlite.EncryptedCompressedDbContainer
+import com.unograce.ksqlite.GenericDbRepository
 import com.unograce.ksqlite.NetworkThrottleProfile
-import com.unograce.ksqlite.OkRemoteRangeClient
-import com.unograce.ksqlite.SparseMirrorRemoteRangeClient
-import com.unograce.ksqlite.pageCodecs.BrotliPageCodec
-import com.unograce.ksqlite.pageCodecs.DeflatePageCodec
-import com.unograce.ksqlite.pageCodecs.LZ4PageCodec
-import com.unograce.ksqlite.pageCodecs.XZPageCodec
-import com.unograce.ksqlite.pageCodecs.ZstdPageCodec
-import ksqlite.kapi.SQLite
-import ksqlite.kapi.compress.CompressedPageVfs
-import ksqlite.kapi.compress.PageCodec
-import ksqlite.kapi.connection.DatabaseConnection
-import ksqlite.kapi.net.RemoteRangeVfs
-import ksqlite.types.SqliteOpenFlag
-import ksqlite.types.cipher.SqliteMcCodecType
-import ksqlite.types.cipher.SqliteMcConfigParamPrefix
+import ksqlite.kapi.compress.CryptoRegistry
 import java.io.File
-import java.util.concurrent.atomic.AtomicInteger
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
-private val ENCRYPTION_KEY = "ksqlite-spine-demo-key-2026".encodeToByteArray()
-
-private data class DbSpec(
-    val name: String,
-    val fileName: String,
-    val codecKind: String
+private data class BenchmarkRow(
+    val assetName: String,
+    val modeLabel: String,
+    val codecLabel: String,
+    val dictLabel: String,
+    val encryptionLabel: String,
+    val plainBytes: Long,
+    val packedBytes: Long,
+    val outerPageSize: Int?,
+    val outerPages: Long?,
+    val dictBytes: Long?,
+    val prepMs: Long,
+    val statsLocalMs: Long?,
+    val statsLocalDecomp: Int?,
+    val statsRemoteMs: Long?,
+    val statsRemoteReqs: Int?,
+    val statsRemoteRanges: Int?,
+    val largestTable: String?,
+    val largestTableRows: Long?,
+    val scanLocalMs: Long?,
+    val scanLocalDecomp: Int?,
+    val scanRemoteMs: Long?,
+    val scanRemoteReqs: Int?,
+    val scanRemoteRanges: Int?,
+    val totalRows: Long?,
+    val error: String? = null
 )
 
-private class CountingCodec(private val delegate: PageCodec) : PageCodec {
-    val decompressCalls = AtomicInteger(0)
-    override fun compress(input: ByteArray, dictionary: ByteArray?): ByteArray =
-        delegate.compress(input, dictionary)
-    override fun decompress(input: ByteArray, dictionary: ByteArray?): ByteArray {
-        decompressCalls.incrementAndGet()
-        return delegate.decompress(input, dictionary)
+fun main() {
+    val projectRoot = listOf(File("."), File(".."))
+        .map { it.canonicalFile }
+        .firstOrNull { File(it, "app/src/main/assets").isDirectory }
+        ?: error("Could not locate app/src/main/assets from ${File(".").absolutePath}")
+
+    val assetsDir = File(projectRoot, "app/src/main/assets")
+    val reportFile = File(projectRoot, "benchmark-report.md")
+    val perDbDir = File(projectRoot, "benchmark-reports").apply { mkdirs() }
+    val env = DesktopDbEnvironment(assetsDir = assetsDir)
+    val assets = DbAssetScanner.discoverAssets(env)
+    val cipherAlgorithms = CryptoRegistry.availableAlgorithms()
+
+    println("Discovered ${assets.size} assets in ${assetsDir.absolutePath}: ${assets.joinToString { it.assetFileName }}")
+    println("Available KMP algorithms on ${env.platformName}: ${cipherAlgorithms.joinToString { it.label }}")
+
+    val md = StringBuilder()
+    md.appendLine("# Ksqlite KMP Benchmark Report")
+    md.appendLine()
+    md.appendLine("- **Generated**: ${ZonedDateTime.now().format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)}")
+    md.appendLine("- **Platform**: ${env.platformName}")
+    md.appendLine("- **Assets**: ${assets.joinToString { "`${it.assetFileName}`" }}")
+    md.appendLine("- **KMP Crypto Algorithms**: ${cipherAlgorithms.joinToString { "`${it.label}`" }}")
+    md.appendLine()
+
+    for (asset in assets) {
+        println("\n=== Benchmarking ${asset.name} (${asset.assetFileName}) ===")
+        val selections = buildCombinations(asset.name, cipherAlgorithms)
+        val plainSelection = DbSelection(
+            codec = DbCodecKind.DEFAULT,
+            useDictionary = false,
+            dbName = asset.name,
+            prepMode = DbPrepMode.PLAIN
+        )
+        val plainBytes = EncryptedCompressedDbContainer.ensurePrepped(env, plainSelection).length()
+
+        val rows = ArrayList<BenchmarkRow>(selections.size)
+        for ((index, sel) in selections.withIndex()) {
+            println("[${index + 1}/${selections.size}] ${asset.name}: ${sel.displayName}")
+            val row = runSingleBenchmark(env, asset.isChinook, sel, plainBytes)
+            rows.add(row)
+        }
+
+        val sampleOk = rows.firstOrNull { it.error == null && it.largestTable != null }
+        val sectionMd = buildAssetMarkdown(asset.name, asset.assetFileName, plainBytes, sampleOk, rows)
+        md.append(sectionMd)
+
+        val slug = asset.name.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
+        val assetMdFile = File(perDbDir, "$slug.md")
+        val assetCsvFile = File(perDbDir, "$slug.csv")
+        assetMdFile.writeText(
+            "# ${asset.name} (`${asset.assetFileName}`) Benchmark\n\n" +
+                "- **Generated**: ${ZonedDateTime.now().format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)}\n" +
+                "- **Platform**: ${env.platformName}\n\n" +
+                sectionMd
+        )
+        assetCsvFile.writeText(buildAssetCsv(rows))
+        println("Wrote ${assetMdFile.name} and ${assetCsvFile.name} to ${perDbDir.absolutePath}")
+    }
+
+    reportFile.writeText(md.toString())
+    println("\nBenchmark report written to: ${reportFile.absolutePath}")
+    println("Per-DB reports written to: ${perDbDir.absolutePath}")
+}
+
+private fun buildAssetMarkdown(
+    assetName: String,
+    assetFileName: String,
+    plainBytes: Long,
+    sampleOk: BenchmarkRow?,
+    rows: List<BenchmarkRow>
+): String {
+    val sb = StringBuilder()
+    sb.appendLine("## $assetName (`$assetFileName`)")
+    sb.appendLine()
+    sb.appendLine(
+        "- **Plain size**: ${formatBytes(plainBytes)} | **Inner total rows**: ${sampleOk?.totalRows ?: "-"} | " +
+            "**Largest table (`SELECT *` target)**: `${sampleOk?.largestTable ?: "-"}` (${sampleOk?.largestTableRows ?: "-"} rows)"
+    )
+    sb.appendLine()
+    sb.appendLine(
+        "| Mode | Codec | Dict | Encryption | Size | Saved | Outer PageSz / Pages | Dict | Prep (ms) | " +
+            "Stats Local (ms) | Stats Decomp | Stats Remote (ms) | Stats HTTP (Ranges) | " +
+            "Scan Local (ms) | Scan Decomp | Scan Remote (ms) | Scan HTTP (Ranges) | Status |"
+    )
+    sb.appendLine("|---|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|")
+    for (r in rows) {
+        val savedPct = if (r.plainBytes > 0L) {
+            100.0 * (1.0 - r.packedBytes.toDouble() / r.plainBytes.toDouble())
+        } else 0.0
+        val savedStr = String.format(Locale.US, "%.1f%%", savedPct)
+        val outerStr = if (r.outerPageSize != null) "${r.outerPageSize} / ${r.outerPages ?: 0}" else "-"
+        val dictSizeStr = r.dictBytes?.let { if (it > 0L) formatBytes(it) else "-" } ?: "-"
+        val statsHttpStr = if (r.statsRemoteReqs != null) "${r.statsRemoteReqs} (${r.statsRemoteRanges ?: r.statsRemoteReqs})" else "-"
+        val scanHttpStr = if (r.scanRemoteReqs != null) "${r.scanRemoteReqs} (${r.scanRemoteRanges ?: r.scanRemoteReqs})" else "-"
+        val statusStr = r.error?.replace("\n", " ")?.take(80) ?: "OK"
+        sb.appendLine(
+            "| ${r.modeLabel} | ${r.codecLabel} | ${r.dictLabel} | ${r.encryptionLabel} | " +
+                "${formatBytes(r.packedBytes)} | $savedStr | $outerStr | $dictSizeStr | ${r.prepMs} | " +
+                "${r.statsLocalMs ?: "-"} | ${r.statsLocalDecomp ?: "-"} | ${r.statsRemoteMs ?: "-"} | $statsHttpStr | " +
+                "${r.scanLocalMs ?: "-"} | ${r.scanLocalDecomp ?: "-"} | ${r.scanRemoteMs ?: "-"} | $scanHttpStr | $statusStr |"
+        )
+    }
+    sb.appendLine()
+    return sb.toString()
+}
+
+private fun buildAssetCsv(rows: List<BenchmarkRow>): String {
+    val sb = StringBuilder()
+    sb.appendLine(
+        "asset,mode,codec,dictionary,encryption,plain_bytes,packed_bytes,saved_pct," +
+            "outer_page_size,outer_pages,dict_bytes,prep_ms," +
+            "stats_local_ms,stats_decomp,stats_remote_ms,stats_http_requests,stats_http_ranges," +
+            "largest_table,largest_table_rows,scan_local_ms,scan_decomp,scan_remote_ms,scan_http_requests,scan_http_ranges,total_rows,status"
+    )
+    for (r in rows) {
+        val savedPct = if (r.plainBytes > 0L) {
+            100.0 * (1.0 - r.packedBytes.toDouble() / r.plainBytes.toDouble())
+        } else 0.0
+        val cols = listOf(
+            csvCell(r.assetName),
+            csvCell(r.modeLabel),
+            csvCell(r.codecLabel),
+            csvCell(r.dictLabel),
+            csvCell(r.encryptionLabel),
+            r.plainBytes.toString(),
+            r.packedBytes.toString(),
+            String.format(Locale.US, "%.2f", savedPct),
+            (r.outerPageSize ?: "").toString(),
+            (r.outerPages ?: "").toString(),
+            (r.dictBytes ?: "").toString(),
+            r.prepMs.toString(),
+            (r.statsLocalMs ?: "").toString(),
+            (r.statsLocalDecomp ?: "").toString(),
+            (r.statsRemoteMs ?: "").toString(),
+            (r.statsRemoteReqs ?: "").toString(),
+            (r.statsRemoteRanges ?: "").toString(),
+            csvCell(r.largestTable.orEmpty()),
+            (r.largestTableRows ?: "").toString(),
+            (r.scanLocalMs ?: "").toString(),
+            (r.scanLocalDecomp ?: "").toString(),
+            (r.scanRemoteMs ?: "").toString(),
+            (r.scanRemoteReqs ?: "").toString(),
+            (r.scanRemoteRanges ?: "").toString(),
+            (r.totalRows ?: "").toString(),
+            csvCell(r.error?.replace("\n", " ") ?: "OK")
+        )
+        sb.appendLine(cols.joinToString(","))
+    }
+    return sb.toString()
+}
+
+private fun csvCell(value: String): String {
+    return if (value.contains(',') || value.contains('"') || value.contains('\n')) {
+        "\"${value.replace("\"", "\"\"")}\""
+    } else {
+        value
     }
 }
 
-private data class BenchResult(
+private fun buildCombinations(
+    dbName: String,
+    cipherAlgorithms: List<ksqlite.kapi.compress.CipherAlgorithm>
+): List<DbSelection> {
+    val list = ArrayList<DbSelection>()
+
+    list += DbSelection(
+        codec = DbCodecKind.DEFAULT,
+        useDictionary = false,
+        dbName = dbName,
+        prepMode = DbPrepMode.PLAIN
+    )
+
+    val codecs = DbCodecKind.entries.filter { it != DbCodecKind.DEFAULT }
+    for (codec in codecs) {
+        val dictModes = if (codec.supportsDictionary) listOf(false, true) else listOf(false)
+        for (useDict in dictModes) {
+            list += DbSelection(
+                codec = codec,
+                useDictionary = useDict,
+                dbName = dbName,
+                prepMode = DbPrepMode.COMPRESSION_ONLY
+            )
+        }
+    }
+
+    for (alg in cipherAlgorithms) {
+        list += DbSelection(
+            codec = DbCodecKind.ZSTD,
+            useDictionary = true,
+            dbName = dbName,
+            prepMode = DbPrepMode.COMPRESSED_AND_ENCRYPTED,
+            cipherAlgorithm = alg
+        )
+    }
+
+    return list
+}
+
+private fun runSingleBenchmark(
+    env: DesktopDbEnvironment,
+    isChinook: Boolean,
+    selection: DbSelection,
+    plainBytes: Long
+): BenchmarkRow {
+    val dictLabel = if (selection.usesCompression && selection.effectiveCodec.supportsDictionary && selection.useDictionary) {
+        "Yes"
+    } else {
+        "No"
+    }
+    val codecLabel = if (selection.usesCompression) selection.effectiveCodec.label else "-"
+    val encLabel = if (selection.usesEncryption) {
+        selection.cipherAlgorithm.label
+    } else {
+        "None"
+    }
+
+    val prepStart = System.currentTimeMillis()
+    val preppedFile = try {
+        EncryptedCompressedDbContainer.ensurePrepped(env, selection)
+    } catch (t: Throwable) {
+        return BenchmarkRow(
+            assetName = selection.dbName,
+            modeLabel = selection.prepMode.label,
+            codecLabel = codecLabel,
+            dictLabel = dictLabel,
+            encryptionLabel = encLabel,
+            plainBytes = plainBytes,
+            packedBytes = 0L,
+            outerPageSize = null,
+            outerPages = null,
+            dictBytes = null,
+            prepMs = System.currentTimeMillis() - prepStart,
+            statsLocalMs = null,
+            statsLocalDecomp = null,
+            statsRemoteMs = null,
+            statsRemoteReqs = null,
+            statsRemoteRanges = null,
+            largestTable = null,
+            largestTableRows = null,
+            scanLocalMs = null,
+            scanLocalDecomp = null,
+            scanRemoteMs = null,
+            scanRemoteReqs = null,
+            scanRemoteRanges = null,
+            totalRows = null,
+            error = t.message ?: t.toString()
+        )
+    }
+    val prepMs = System.currentTimeMillis() - prepStart
+    val packedBytes = preppedFile.length()
+
+    var outerPageSize: Int? = null
+    var outerPages: Long? = null
+    var dictBytes: Long? = null
+    var statsLocalMs: Long? = null
+    var statsLocalDecomp: Int? = null
+    var statsRemoteMs: Long? = null
+    var statsRemoteReqs: Int? = null
+    var statsRemoteRanges: Int? = null
+    var largestTable: String? = null
+    var largestTableRows: Long? = null
+    var scanLocalMs: Long? = null
+    var scanLocalDecomp: Int? = null
+    var scanRemoteMs: Long? = null
+    var scanRemoteReqs: Int? = null
+    var scanRemoteRanges: Int? = null
+    var totalRows: Long? = null
+    var errMsg: String? = null
+
+    try {
+        if (isChinook) {
+            val s = ChinookRepository.loadStats(env, selection, DbSource.LocalAsset)
+            outerPageSize = s.pageSize
+            outerPages = s.outerPageCount
+            dictBytes = s.dictSizeBytes
+            statsLocalMs = s.queryTimeMs
+            statsLocalDecomp = s.decompressCount
+            totalRows = s.totalRows
+            val maxEntry = s.tableCounts.maxByOrNull { it.value }
+            largestTable = maxEntry?.key
+            largestTableRows = maxEntry?.value
+
+            val r = ChinookRepository.loadStats(
+                env = env,
+                selection = selection,
+                source = DbSource.RemoteHttps(),
+                chunkSize = EncryptedCompressedDbContainer.DEFAULT_REMOTE_CHUNK_SIZE,
+                useDiskCache = false,
+                throttle = NetworkThrottleProfile.NONE
+            )
+            statsRemoteMs = r.queryTimeMs
+            statsRemoteReqs = r.httpRangeRequests
+            statsRemoteRanges = r.httpRangesCount
+        } else {
+            val s = GenericDbRepository.loadStats(env, selection, DbSource.LocalAsset)
+            outerPageSize = s.pageSize
+            outerPages = s.outerPageCount
+            dictBytes = s.dictSizeBytes
+            statsLocalMs = s.queryTimeMs
+            statsLocalDecomp = s.decompressCount
+            totalRows = s.totalRows
+            val maxEntry = s.tableCounts.maxByOrNull { it.value }
+            largestTable = maxEntry?.key
+            largestTableRows = maxEntry?.value
+
+            val r = GenericDbRepository.loadStats(
+                env = env,
+                selection = selection,
+                source = DbSource.RemoteHttps(),
+                chunkSize = EncryptedCompressedDbContainer.DEFAULT_REMOTE_CHUNK_SIZE,
+                useDiskCache = false,
+                throttle = NetworkThrottleProfile.NONE
+            )
+            statsRemoteMs = r.queryTimeMs
+            statsRemoteReqs = r.httpRangeRequests
+            statsRemoteRanges = r.httpRangesCount
+        }
+
+        if (largestTable != null) {
+            val (lScanMs, lScanDecomp, _, _) = measureFullTableScan(
+                env = env,
+                selection = selection,
+                source = DbSource.LocalAsset,
+                tableName = largestTable
+            )
+            scanLocalMs = lScanMs
+            scanLocalDecomp = lScanDecomp
+
+            val (rScanMs, _, rScanReqs, rScanRanges) = measureFullTableScan(
+                env = env,
+                selection = selection,
+                source = DbSource.RemoteHttps(),
+                tableName = largestTable
+            )
+            scanRemoteMs = rScanMs
+            scanRemoteReqs = rScanReqs
+            scanRemoteRanges = rScanRanges
+        }
+    } catch (t: Throwable) {
+        errMsg = t.message ?: t.toString()
+    }
+
+    return BenchmarkRow(
+        assetName = selection.dbName,
+        modeLabel = selection.prepMode.label,
+        codecLabel = codecLabel,
+        dictLabel = dictLabel,
+        encryptionLabel = encLabel,
+        plainBytes = plainBytes,
+        packedBytes = packedBytes,
+        outerPageSize = outerPageSize,
+        outerPages = outerPages,
+        dictBytes = dictBytes,
+        prepMs = prepMs,
+        statsLocalMs = statsLocalMs,
+        statsLocalDecomp = statsLocalDecomp,
+        statsRemoteMs = statsRemoteMs,
+        statsRemoteReqs = statsRemoteReqs,
+        statsRemoteRanges = statsRemoteRanges,
+        largestTable = largestTable,
+        largestTableRows = largestTableRows,
+        scanLocalMs = scanLocalMs,
+        scanLocalDecomp = scanLocalDecomp,
+        scanRemoteMs = scanRemoteMs,
+        scanRemoteReqs = scanRemoteReqs,
+        scanRemoteRanges = scanRemoteRanges,
+        totalRows = totalRows,
+        error = errMsg
+    )
+}
+
+private data class ScanMetrics(
     val elapsedMs: Long,
     val decompressCount: Int,
-    val httpRanges: Int,
-    val bytesDownloaded: Long
+    val httpRequests: Int,
+    val httpRanges: Int
 )
 
-fun main(args: Array<String>) {
-    val dbDir = File("databases").takeIf { it.isDirectory }
-        ?: File("../databases").takeIf { it.isDirectory }
-        ?: error("Could not locate databases directory from ${File(".").absolutePath}")
-
-    val specs = listOf(
-        DbSpec("Default", "spine_default.db", "default"),
-        DbSpec("Brotli", "spine_brotli.db", "brotli"),
-        DbSpec("Brotli+Dict", "spine_brotli_dic.db", "brotli"),
-        DbSpec("Deflate", "spine_deflate.db", "deflate"),
-        DbSpec("Deflate+Dict", "spine_deflate_dic.db", "deflate"),
-        DbSpec("LZ4", "spine_lz4.db", "lz4"),
-        DbSpec("LZ4+Dict", "spine_lz4_dic.db", "lz4"),
-        DbSpec("XZ", "spine_xz.db", "xz"),
-        DbSpec("XZ+Dict", "spine_xz_dic.db", "xz"),
-        DbSpec("Zstd", "spine_zstd.db", "zstd"),
-        DbSpec("Zstd+Dict", "spine_zstd_dic.db", "zstd")
-    ).filter { File(dbDir, it.fileName).exists() }
-
-    val defaultSize = File(dbDir, "spine_default.db").length()
-
-    println("=== 1. Local Mode Benchmark (All DBs) ===")
-    println("| Database | Size (KB) | Saved | Stats (ms) | Decompressions | Tokens 60 (ms) | Tokens 1000 (ms) |")
-    println("|---|---:|---:|---:|---:|---:|---:|")
-    for (spec in specs) {
-        val file = File(dbDir, spec.fileName)
-        val sizeKb = file.length() / 1024.0
-        val savedPct = 100.0 * (defaultSize - file.length()) / defaultSize
-        val stats = runLocal(file, spec.codecKind) { db -> queryStats(db) }
-        val t60 = runLocal(file, spec.codecKind) { db -> queryTokens(db, 60) }
-        val t1000 = runLocal(file, spec.codecKind) { db -> queryTokens(db, 1000) }
-        println(
-            "| ${spec.name} | ${"%.1f".format(sizeKb)} | ${"%.1f".format(savedPct)}% | " +
-                "${stats.elapsedMs} | ${stats.decompressCount} | ${t60.elapsedMs} | ${t1000.elapsedMs} |"
+private fun measureFullTableScan(
+    env: DesktopDbEnvironment,
+    selection: DbSelection,
+    source: DbSource,
+    tableName: String
+): ScanMetrics {
+    val startMs = System.currentTimeMillis()
+    val escaped = tableName.replace("\"", "\"\"")
+    return EncryptedCompressedDbContainer.withInnerConnection(
+        env = env,
+        selection = selection,
+        source = source,
+        readOuterMeta = false,
+        chunkSize = EncryptedCompressedDbContainer.DEFAULT_REMOTE_CHUNK_SIZE,
+        useDiskCache = false,
+        throttle = NetworkThrottleProfile.NONE
+    ) { innerDb, outerInfo, decompressCount ->
+        innerDb.prepare("SELECT * FROM \"$escaped\";").use { stmt ->
+            val colCount = stmt.columnCount
+            while (true) {
+                val row = stmt.step() ?: break
+                for (c in 0 until colCount) {
+                    row.getType(c)
+                }
+            }
+        }
+        ScanMetrics(
+            elapsedMs = System.currentTimeMillis() - startMs,
+            decompressCount = decompressCount(),
+            httpRequests = outerInfo.httpRangeRequests(),
+            httpRanges = outerInfo.httpRangesCount()
         )
     }
-
-    println()
-    println("=== 2. Remote Mode Sweep (No Throttle: Chunk Size x MaxReadAhead) ===")
-    println("| Database | Chunk | ReadAhead | Query | Time (ms) | HTTP Ranges | Downloaded (KB) | Decompressions |")
-    println("|---|---:|---:|---|---:|---:|---:|---:|")
-    val remoteSpecs = specs.filter { it.codecKind in setOf("default", "zstd", "xz") && !it.name.endsWith("Zstd") && !it.name.endsWith("XZ") }
-    for (spec in remoteSpecs) {
-        val file = File(dbDir, spec.fileName)
-        for (chunkKb in listOf(16, 64, 256)) {
-            for (readAhead in listOf(1, 8)) {
-                val rStats = runRemote(file, spec.codecKind, chunkKb * 1024, readAhead, NetworkThrottleProfile.NONE) { queryStats(it) }
-                val r60 = runRemote(file, spec.codecKind, chunkKb * 1024, readAhead, NetworkThrottleProfile.NONE) { queryTokens(it, 60) }
-                val r1000 = runRemote(file, spec.codecKind, chunkKb * 1024, readAhead, NetworkThrottleProfile.NONE) { queryTokens(it, 1000) }
-                println("| ${spec.name} | ${chunkKb}KB | $readAhead | Stats | ${rStats.elapsedMs} | ${rStats.httpRanges} | ${rStats.bytesDownloaded / 1024} | ${rStats.decompressCount} |")
-                println("| ${spec.name} | ${chunkKb}KB | $readAhead | Tokens60 | ${r60.elapsedMs} | ${r60.httpRanges} | ${r60.bytesDownloaded / 1024} | ${r60.decompressCount} |")
-                println("| ${spec.name} | ${chunkKb}KB | $readAhead | Tokens1000 | ${r1000.elapsedMs} | ${r1000.httpRanges} | ${r1000.bytesDownloaded / 1024} | ${r1000.decompressCount} |")
-            }
-        }
-    }
-
-    println()
-    println("=== 3. Throttled Remote (64KB chunk, ReadAhead=1 vs 8, Tokens60 vs Tokens1000) ===")
-    println("| Database | Throttle | ReadAhead | Query | Time (ms) | HTTP Ranges | Downloaded (KB) |")
-    println("|---|---|---:|---|---:|---:|---:|")
-    for (spec in remoteSpecs) {
-        val file = File(dbDir, spec.fileName)
-        for (profile in listOf(NetworkThrottleProfile.WIFI_FAST, NetworkThrottleProfile.THREE_G)) {
-            for (readAhead in listOf(1, 8)) {
-                val r60 = runRemote(file, spec.codecKind, 64 * 1024, readAhead, profile) { queryTokens(it, 60) }
-                val r1000 = runRemote(file, spec.codecKind, 64 * 1024, readAhead, profile) { queryTokens(it, 1000) }
-                println("| ${spec.name} | ${profile.label} | $readAhead | Tokens60 | ${r60.elapsedMs} | ${r60.httpRanges} | ${r60.bytesDownloaded / 1024} |")
-                println("| ${spec.name} | ${profile.label} | $readAhead | Tokens1000 | ${r1000.elapsedMs} | ${r1000.httpRanges} | ${r1000.bytesDownloaded / 1024} |")
-            }
-        }
-    }
-
-    println()
-    println("=== 4. Sparse-File Progressive Mirroring (Zstd+Dict, 64KB chunk, 3G 400Kbps) ===")
-    val zstdDictFile = File(dbDir, "spine_zstd_dic.db")
-    if (zstdDictFile.exists()) {
-        val mirrorDir = File("build/tmp/sparse_mirror_bench").apply { deleteRecursively(); mkdirs() }
-        val r1 = runRemoteMirrored(zstdDictFile, "zstd", mirrorDir, 64 * 1024, 8, NetworkThrottleProfile.THREE_G) { queryTokens(it, 60) }
-        val r2 = runRemoteMirrored(zstdDictFile, "zstd", mirrorDir, 64 * 1024, 8, NetworkThrottleProfile.THREE_G) { queryTokens(it, 60) }
-        val r3 = runRemoteMirrored(zstdDictFile, "zstd", mirrorDir, 64 * 1024, 8, NetworkThrottleProfile.THREE_G) { queryStats(it) }
-        val r4 = runRemoteMirrored(zstdDictFile, "zstd", mirrorDir, 64 * 1024, 8, NetworkThrottleProfile.THREE_G) { queryStats(it) }
-        println("| Step | Time (ms) | HTTP Ranges | Downloaded (KB) | Disk Hits | Mirrored |")
-        println("|---|---:|---:|---:|---:|---|")
-        listOf("1. Cold Tokens60" to r1, "2. Warm Tokens60" to r2, "3. Cold Stats (complete mirror)" to r3, "4. Warm Stats (100% local)" to r4)
-            .forEach { (label, res) ->
-                println("| $label | ${res.first.elapsedMs} | ${res.first.httpRanges} | ${res.first.bytesDownloaded / 1024} | ${res.second.first} | ${res.second.second} |")
-            }
-        mirrorDir.deleteRecursively()
-    }
 }
 
-private fun createCodec(kind: String): PageCodec = when (kind) {
-    "brotli" -> BrotliPageCodec(quality = 6)
-    "deflate" -> DeflatePageCodec()
-    "lz4" -> LZ4PageCodec(highCompression = true)
-    "xz" -> XZPageCodec()
-    "zstd" -> ZstdPageCodec()
-    else -> error("No codec for $kind")
-}
-
-private fun runLocal(
-    file: File,
-    codecKind: String,
-    block: (DatabaseConnection) -> Unit
-): BenchResult {
-    val startMs = System.currentTimeMillis()
-    val sqlite = SQLite.initialize()
-    try {
-        if (codecKind == "default") {
-            sqlite.open(file.absolutePath, SqliteOpenFlag.READONLY).use(block)
-            return BenchResult(System.currentTimeMillis() - startMs, 0, 0, 0L)
-        }
-        val raw = createCodec(codecKind)
-        val codec = CountingCodec(raw)
-        try {
-            val baseVfs = requireNotNull(sqlite.virtualFileSystems.default)
-            val cipherVfs = sqlite.ciphers.virtualFileSystems.create(baseVfs, makeDefault = false)
-            val vfs = CompressedPageVfs(
-                name = "bench_local_vfs",
-                codec = codec,
-                cacheCapacity = 32,
-                ownsOuterConnection = true,
-                outerOpener = { path ->
-                    sqlite.open(requireNotNull(path), SqliteOpenFlag.READONLY, cipherVfs.zName).also { outer ->
-                        outer.cipherConfig.setCipher(SqliteMcCodecType.CHACHA20, SqliteMcConfigParamPrefix.None)
-                        outer.setKey(ENCRYPTION_KEY)
-                    }
-                }
-            )
-            sqlite.virtualFileSystems.register(vfs, makeDefault = false)
-            try {
-                sqlite.open(file.absolutePath, SqliteOpenFlag.READONLY, "bench_local_vfs").use(block)
-            } finally {
-                sqlite.virtualFileSystems.unregister(vfs)
-                vfs.close()
-                cipherVfs.close()
-            }
-            return BenchResult(System.currentTimeMillis() - startMs, codec.decompressCalls.get(), 0, 0L)
-        } finally {
-            if (raw is AutoCloseable) raw.close()
-        }
-    } finally {
-        sqlite.close()
-    }
-}
-
-private fun runRemote(
-    file: File,
-    codecKind: String,
-    chunkSize: Int,
-    maxReadAheadChunks: Int,
-    throttle: NetworkThrottleProfile,
-    block: (DatabaseConnection) -> Unit
-): BenchResult {
-    val startMs = System.currentTimeMillis()
-    LocalRangeHttpServer(file, throttle.latencyMs, throttle.bytesPerSecond).use { server ->
-        val client = OkRemoteRangeClient()
-        val sqlite = SQLite.initialize()
-        try {
-            val httpsVfs = RemoteRangeVfs(
-                name = "bench_https_vfs",
-                client = client,
-                chunkSize = chunkSize,
-                cacheCapacity = 128,
-                maxReadAheadChunks = maxReadAheadChunks
-            )
-            sqlite.virtualFileSystems.register(httpsVfs, makeDefault = false)
-            try {
-                if (codecKind == "default") {
-                    sqlite.open(server.url, SqliteOpenFlag.READONLY, "bench_https_vfs").use(block)
-                    return BenchResult(
-                        System.currentTimeMillis() - startMs,
-                        0,
-                        server.rangeRequestCount.get(),
-                        server.bytesServed.get()
-                    )
-                }
-                val raw = createCodec(codecKind)
-                val codec = CountingCodec(raw)
-                try {
-                    val baseVfs = requireNotNull(sqlite.virtualFileSystems.find("bench_https_vfs"))
-                    val cipherVfs = sqlite.ciphers.virtualFileSystems.create(baseVfs, makeDefault = false)
-                    val vfs = CompressedPageVfs(
-                        name = "bench_remote_vfs",
-                        codec = codec,
-                        cacheCapacity = 32,
-                        ownsOuterConnection = true,
-                        outerOpener = { uri ->
-                            sqlite.open(requireNotNull(uri), SqliteOpenFlag.READONLY, cipherVfs.zName).also { outer ->
-                                outer.cipherConfig.setCipher(SqliteMcCodecType.CHACHA20, SqliteMcConfigParamPrefix.None)
-                                outer.setKey(ENCRYPTION_KEY)
-                            }
-                        }
-                    )
-                    sqlite.virtualFileSystems.register(vfs, makeDefault = false)
-                    try {
-                        sqlite.open(server.url, SqliteOpenFlag.READONLY, "bench_remote_vfs").use(block)
-                    } finally {
-                        sqlite.virtualFileSystems.unregister(vfs)
-                        vfs.close()
-                        cipherVfs.close()
-                    }
-                    return BenchResult(
-                        System.currentTimeMillis() - startMs,
-                        codec.decompressCalls.get(),
-                        server.rangeRequestCount.get(),
-                        server.bytesServed.get()
-                    )
-                } finally {
-                    if (raw is AutoCloseable) raw.close()
-                }
-            } finally {
-                sqlite.virtualFileSystems.unregister(httpsVfs)
-                httpsVfs.close()
-            }
-        } finally {
-            sqlite.close()
-        }
-    }
-}
-
-private fun runRemoteMirrored(
-    file: File,
-    codecKind: String,
-    cacheDir: File,
-    chunkSize: Int,
-    maxReadAheadChunks: Int,
-    throttle: NetworkThrottleProfile,
-    block: (DatabaseConnection) -> Unit
-): Pair<BenchResult, Pair<Int, String>> {
-    val startMs = System.currentTimeMillis()
-    LocalRangeHttpServer(file, throttle.latencyMs, throttle.bytesPerSecond).use { server ->
-        val okClient = OkRemoteRangeClient()
-        val uriKey = "mirror:${file.name}"
-        val mappedMirror = SparseMirrorRemoteRangeClient(
-            delegate = object : ksqlite.kapi.net.RemoteRangeClient {
-                override fun contentLength(uri: String) = okClient.contentLength(server.url)
-                override fun readRange(uri: String, startInclusive: Long, endInclusive: Long) =
-                    okClient.readRange(server.url, startInclusive, endInclusive)
-                override fun openWithFirstChunk(uri: String, firstChunkSize: Int) =
-                    okClient.openWithFirstChunk(server.url, firstChunkSize)
-            },
-            cacheDir = cacheDir,
-            enabled = true
-        )
-        val sqlite = SQLite.initialize()
-        try {
-            val httpsVfs = RemoteRangeVfs(
-                name = "bench_mirror_vfs",
-                client = mappedMirror,
-                chunkSize = chunkSize,
-                cacheCapacity = 128,
-                maxReadAheadChunks = maxReadAheadChunks
-            )
-            sqlite.virtualFileSystems.register(httpsVfs, makeDefault = false)
-            try {
-                val raw = createCodec(codecKind)
-                val codec = CountingCodec(raw)
-                try {
-                    val baseVfs = requireNotNull(sqlite.virtualFileSystems.find("bench_mirror_vfs"))
-                    val cipherVfs = sqlite.ciphers.virtualFileSystems.create(baseVfs, makeDefault = false)
-                    val vfs = CompressedPageVfs(
-                        name = "bench_mirror_comp_vfs",
-                        codec = codec,
-                        cacheCapacity = 32,
-                        ownsOuterConnection = true,
-                        outerOpener = { uri ->
-                            sqlite.open(requireNotNull(uri), SqliteOpenFlag.READONLY, cipherVfs.zName).also { outer ->
-                                outer.cipherConfig.setCipher(SqliteMcCodecType.CHACHA20, SqliteMcConfigParamPrefix.None)
-                                outer.setKey(ENCRYPTION_KEY)
-                            }
-                        }
-                    )
-                    sqlite.virtualFileSystems.register(vfs, makeDefault = false)
-                    try {
-                        sqlite.open(uriKey, SqliteOpenFlag.READONLY, "bench_mirror_comp_vfs").use(block)
-                    } finally {
-                        sqlite.virtualFileSystems.unregister(vfs)
-                        vfs.close()
-                        cipherVfs.close()
-                    }
-                    val prog = mappedMirror.mirrorProgress(uriKey)
-                    val progStr = if (prog != null && prog.second > 0) {
-                        "${prog.first / 1024}/${prog.second / 1024} KB (${100 * prog.first / prog.second}%)"
-                    } else "0%"
-                    return BenchResult(
-                        System.currentTimeMillis() - startMs,
-                        codec.decompressCalls.get(),
-                        server.rangeRequestCount.get(),
-                        server.bytesServed.get()
-                    ) to (mappedMirror.diskCacheHits to progStr)
-                } finally {
-                    if (raw is AutoCloseable) raw.close()
-                }
-            } finally {
-                sqlite.virtualFileSystems.unregister(httpsVfs)
-                httpsVfs.close()
-            }
-        } finally {
-            sqlite.close()
-            mappedMirror.close()
-        }
-    }
-}
-
-private fun queryStats(db: DatabaseConnection) {
-    db.prepare("SELECT COUNT(*) FROM books").use { it.step() }
-    db.prepare("SELECT COUNT(*) FROM spine_nodes").use { it.step() }
-    db.prepare("SELECT COALESCE(SUM(token_count), 0) FROM spine_nodes").use { it.step() }
-}
-
-private fun queryTokens(db: DatabaseConnection, limit: Int) {
-    db.prepare(
-        """
-        SELECT b.code, n.node_id, n.tokens
-        FROM spine_nodes n
-        JOIN books b ON b.id = n.book_id
-        ORDER BY n.book_id ASC, n.node_id ASC
-        LIMIT $limit OFFSET 0
-        """.trimIndent()
-    ).use { stmt ->
-        while (true) {
-            val row = stmt.step() ?: break
-            row.getString(0)
-            row.getString(1)
-            row.getByteArray(2)
-        }
-    }
+private fun formatBytes(bytes: Long): String {
+    if (bytes < 1024L) return "$bytes B"
+    val kb = bytes / 1024.0
+    if (kb < 1024.0) return String.format(Locale.US, "%.1f KB", kb)
+    val mb = kb / 1024.0
+    return String.format(Locale.US, "%.2f MB", mb)
 }
